@@ -1,0 +1,215 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Lantern configuration
+#
+# Location:  %APPDATA%\Lantern\lantern.toml
+#            (`lantern init-config` writes this file there if it is missing)
+# Check it:  lantern check-config
+#
+# Every key is optional. The value shown is the default unless a comment says
+# otherwise. Unknown keys are rejected so typos don't silently do nothing.
+# After editing, restart Lantern (tray icon → Quit, then start it again).
+#
+# Secrets are NOT stored here. They live in Windows Credential Manager:
+#   lantern set-secret discord-token
+#   lantern set-secret whatsapp-token        (only with the "whatsapp" feature)
+#   lantern graph-login                      (stores the Graph refresh token)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# ── Idle gate ────────────────────────────────────────────────────────────────
+# Decides when the local model may run. The gate OPENS only when ALL hold:
+#   * no keyboard/mouse input for `idle_minutes`
+#   * none of `blocked_processes` is running, and no Steam game is running
+#   * no fullscreen app is in the foreground
+#   * GPU utilization stayed under `gpu_busy_percent` for `gpu_quiet_seconds`
+#   * at least `min_free_ram_gb` of RAM is available
+#   * `cooldown_minutes` have passed since the gate last closed
+# The gate CLOSES immediately on any input, a blocked process starting, or a
+# fullscreen app; llama-server is then killed (whole process tree).
+[idle]
+idle_minutes = 10
+cooldown_minutes = 5
+gpu_busy_percent = 15
+gpu_quiet_seconds = 60
+# NVML index of the GPU to watch (0 = first NVIDIA GPU).
+gpu_index = 0
+min_free_ram_gb = 6
+# Executable names, case-insensitive. Add your own games and tools.
+blocked_processes = ["r5apex.exe", "r5apex_dx12.exe"]
+# steam.exe runs all the time, so it is not blocked by name. Instead Lantern
+# blocks while Steam reports a running game (registry value
+# HKCU\Software\Valve\Steam\RunningAppID is non-zero).
+block_steam_games = true
+# Treat a fullscreen foreground window (borderless or exclusive) as "in use".
+block_fullscreen = true
+# Foreground apps that never count as fullscreen. The lock screen and
+# screensavers (*.scr) are always ignored.
+fullscreen_ignore = ["LockApp.exe"]
+# While the model runs, input is checked every `poll_ms_running` ms. Keep it
+# well under 2000 so llama-server dies within 2 s of your first input.
+poll_ms_running = 200
+# Input poll interval while the model is not running.
+poll_ms_idle = 1000
+# How often the process list, GPU and RAM are sampled while waiting to open.
+slow_probe_ms = 2000
+# With --dry-run: also log a full probe snapshot this often (seconds).
+dry_run_heartbeat_seconds = 30
+# `run` (Discord) or "Run model now" (tray) starts the model right away and
+# ignores the idle rules for this long; only `pause` and low RAM stop it.
+# "Always on" (Discord `always on` / `idle only`, or the tray) is remembered
+# across restarts: the model may then run while you use the PC, but games,
+# fullscreen apps, a busy GPU and low RAM still stop it.
+force_run_minutes = 15
+
+
+# ── Local model (llama.cpp llama-server) ─────────────────────────────────────
+[llm]
+server_path = "C:/llama.cpp/llama-server.exe"
+model_path = "D:/models/Qwen4-35B-A3B-UD-IQ3_XXS.gguf"
+# Lantern adds `-m <model_path> --host <host> --port <port>` itself, so don't
+# put those flags in `args`. `host` must be a loopback address.
+host = "127.0.0.1"
+port = 8089
+# Every other llama-server flag. The defaults target RTX 3060 12 GB + 16 GB RAM:
+#   -ngl 99          put all layers on the GPU...
+#   --n-cpu-moe 20   ...except the MoE expert weights of the first 20 layers,
+#                    which stay in system RAM (raise if VRAM runs out, lower
+#                    for speed; see README "Tuning --n-cpu-moe")
+#   -c 16384         context size
+#   -fa on           flash attention (smaller KV cache)
+#   --jinja          use the model's own chat template
+args = ["-ngl", "99", "--n-cpu-moe", "20", "-c", "16384", "-fa", "on", "--jinja"]
+# Queue items claimed per batch. Each item is one request; a batch is the unit
+# that goes back to the queue if the gate closes mid-way.
+batch_size = 10
+# How long to wait for GET /health to say ready (model load from disk).
+startup_timeout_secs = 180
+request_timeout_secs = 120
+# Keep the model loaded this long after the queue empties (while you're away),
+# so a new email doesn't pay the load time again.
+keep_alive_secs = 300
+max_tokens = 300
+temperature = 0.2
+
+# Extra fields merged into every /v1/chat/completions request body.
+# Qwen hybrid-thinking models: thinking off = fast, schema-only answers.
+[llm.extra_body.chat_template_kwargs]
+enable_thinking = false
+
+
+# ── Triage pipeline ──────────────────────────────────────────────────────────
+[pipeline]
+# Characters of email/chat text given to the model per item.
+max_body_chars = 2000
+# Delete items from the local queue database this many days after they were sent.
+retention_days = 14
+
+
+# ── Source: Windows notification listener (Outlook / Teams toasts) ───────────
+[sources.toast]
+enabled = true
+# Case-insensitive substrings matched against each toast's app name and
+# AppUserModelID. "Outlook" matches classic and new Outlook; "Teams" matches
+# new and classic Teams. Run `lantern list-toasts` to see what's in your
+# notification center.
+apps = ["Outlook", "Teams"]
+# How often to read the notification center. (Change events need MSIX package
+# identity, so Lantern polls; one poll is a single cheap WinRT call.)
+poll_seconds = 5
+# Ignore toasts older than this when Lantern starts.
+max_age_hours = 24
+
+
+# ── Source: Microsoft Graph (mail + Teams chats) ─────────────────────────────
+# If you turn on mail/teams here, remove "Outlook"/"Teams" from
+# sources.toast.apps, or every message arrives twice.
+[sources.graph]
+enabled = false
+# Application (client) ID of YOUR Entra app registration (see README).
+client_id = ""
+# "organizations" works for any work/school account; or put your tenant ID.
+tenant = "organizations"
+poll_seconds = 120
+# Back-off ceiling after errors (Retry-After from Graph always wins).
+max_backoff_seconds = 1800
+mail = true
+teams = true
+# On first sync, only look this far back.
+initial_lookback_hours = 24
+# Skip mail you've already read elsewhere (phone, web).
+skip_read = true
+# Fetch the plain-text body (else only Graph's 255-char bodyPreview).
+fetch_full_body = true
+
+
+# ── Discord (required) ───────────────────────────────────────────────────────
+[notify.discord]
+# Your numeric Discord user ID (Developer Mode → right-click yourself → Copy User ID).
+user_id = ""
+# Send a digest once the oldest unsent summary is this old...
+digest_max_age_minutes = 60
+# ...or as soon as this many summaries are waiting.
+digest_max_items = 25
+# Send a digest right after a batch in which the model marked something urgent.
+send_urgent_digest_immediately = true
+# DM commands (read via REST polling): status, pause, resume, run, always on,
+# idle only, flush, help. Anything else is a question for the chat agent.
+commands = true
+command_poll_seconds = 20
+
+
+# ── WhatsApp Cloud API (optional; needs a build with --features whatsapp) ────
+[notify.whatsapp]
+enabled = false
+# From Meta for Developers → your app → WhatsApp → API Setup.
+phone_number_id = ""
+# Recipient in international format, digits only, e.g. "447700900123".
+to = ""
+api_version = "v23.0"
+# Meta delivers free text only within 24 hours of the last message YOU sent to
+# the business number. Outside that window it is refused (error 131047); if
+# template_name is set, Lantern then sends that approved template instead, with
+# the digest's headline as its single body parameter {{1}}.
+template_name = ""
+template_language = "en"
+
+
+# ── Urgent fallback (no LLM needed) ──────────────────────────────────────────
+# A new item matching these is forwarded to Discord immediately, with a short
+# raw preview, even while the model isn't allowed to run.
+[urgent]
+# Case-insensitive substrings of the sender's name or address.
+senders = []
+# Case-insensitive whole words in the subject or preview ("exam" also matches
+# "exams", not "example").
+keywords = ["deadline", "exam", "urgent"]
+# Safety valve against a flood of matching mail.
+max_per_hour = 10
+preview_chars = 300
+
+
+# ── Chat agent (on Discord) ──────────────────────────────────────────────────
+# DM Lantern a question ("where is my exam?", "draft a reply to Dr Tan",
+# "mute newsletters from shop.com", "remind me Friday 9:00 to submit lab 3").
+# It answers when the model runs (idle, `run`, or always-on). It can search
+# your collected messages, draft replies for you to send yourself, and change
+# Lantern's own urgent/mute rules and reminders. It has no way to send, reply,
+# delete or change anything in your mail or Teams. A change it proposes after
+# reading message content waits for your `yes`.
+[agent]
+enabled = true
+# Most tool calls for one question.
+max_steps = 6
+# Longest answer, in tokens.
+max_tokens = 768
+# Earlier questions and answers kept for follow-ups ("draft a reply to that").
+history_turns = 3
+
+
+# ── Logging ──────────────────────────────────────────────────────────────────
+# Logs: %APPDATA%\Lantern\logs\lantern.YYYY-MM-DD.log (llama-server output goes
+# to llama-server.log in the same folder). At "info", logs never contain
+# message bodies or tokens.
+[logging]
+level = "info"
+keep_days = 7
